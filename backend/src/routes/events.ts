@@ -38,6 +38,15 @@ function mapEvent(row: EventRow) {
   };
 }
 
+function parseEventId(raw: string | string[] | undefined): number {
+  const value = Array.isArray(raw) ? raw[0] : raw;
+  const id = Number(value);
+  if (!Number.isInteger(id) || id < 1) {
+    throw new ApiError(400, "INVALID_EVENT_ID", "Event ID is invalid");
+  }
+  return id;
+}
+
 function findEvent(db: Database, id: number): EventRow {
   const event = db.prepare("SELECT * FROM events WHERE id = ?").get(id) as
     | EventRow
@@ -82,6 +91,13 @@ export function eventsRouter(db: Database): Router {
     const rows = db
       .prepare("SELECT * FROM events WHERE starts_at > ? ORDER BY starts_at ASC")
       .all(new Date().toISOString()) as EventRow[];
+    response.json({ data: rows.map(mapEvent) });
+  });
+
+  router.get("/manage", requireAdmin, (_request, response) => {
+    const rows = db
+      .prepare("SELECT * FROM events ORDER BY starts_at ASC")
+      .all() as EventRow[];
     response.json({ data: rows.map(mapEvent) });
   });
 
@@ -135,10 +151,7 @@ export function eventsRouter(db: Database): Router {
   });
 
   router.put("/:id", requireAdmin, (request, response) => {
-    const id = Number(request.params.id);
-    if (!Number.isInteger(id) || id < 1) {
-      throw new ApiError(400, "INVALID_EVENT_ID", "Event ID is invalid");
-    }
+    const id = parseEventId(request.params.id);
     findEvent(db, id);
     const input = updateEventSchema.parse(request.body);
     if (input.code) {
@@ -158,10 +171,15 @@ export function eventsRouter(db: Database): Router {
       ticketPrice: "ticket_price",
       seatsAvailable: "seats_available",
     } as const;
-    const assignments = Object.entries(input).map(([key, value]) => {
-      const column = columns[key as keyof typeof columns];
-      return { column, value };
-    });
+    const assignments = Object.entries(input)
+      .filter(([, value]) => value !== undefined)
+      .map(([key, value]) => {
+        const column = columns[key as keyof typeof columns];
+        return { column, value };
+      });
+    if (assignments.length === 0) {
+      throw new ApiError(400, "VALIDATION_ERROR", "At least one event field is required");
+    }
     db.prepare(
       `UPDATE events SET ${assignments
         .map(({ column }) => `${column} = ?`)
@@ -171,14 +189,14 @@ export function eventsRouter(db: Database): Router {
   });
 
   router.delete("/:id", requireAdmin, (request, response) => {
-    const id = Number(request.params.id);
+    const id = parseEventId(request.params.id);
     findEvent(db, id);
     db.prepare("DELETE FROM events WHERE id = ?").run(id);
     response.status(204).send();
   });
 
   router.post("/:id/add-seats", requireAdmin, (request, response) => {
-    const id = Number(request.params.id);
+    const id = parseEventId(request.params.id);
     findEvent(db, id);
     const { seats } = addSeatsSchema.parse(request.body);
     db.prepare("UPDATE events SET seats_available = seats_available + ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?").run(
@@ -189,7 +207,7 @@ export function eventsRouter(db: Database): Router {
   });
 
   router.post("/:id/book", (request, response) => {
-    const id = Number(request.params.id);
+    const id = parseEventId(request.params.id);
     const event = findEvent(db, id);
     const { tickets } = ticketSchema.parse(request.body);
     if (new Date(event.starts_at).getTime() <= Date.now()) {

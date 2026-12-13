@@ -37,7 +37,6 @@ frontend/
     context/     Authentication state
     lib/api.ts   Typed API client
   test/          UI integration and API client tests
-prompts/         AI conversation history
 docs/screenshots/
 ```
 
@@ -62,7 +61,7 @@ Copy the environment template:
 cp backend/.env.example backend/.env
 ```
 
-Set `JWT_SECRET` to a long random value. Then start the API:
+Set `JWT_SECRET` to a long random value and `ADMIN_PASSWORD` to a unique password of at least eight characters. The backend will not start with a new database until this admin password is configured. Then start the API:
 
 ```bash
 npm run dev -w backend
@@ -70,12 +69,14 @@ npm run dev -w backend
 
 The API listens at `http://localhost:4000`. SQLite data is written to `backend/data/events.db` by default.
 
-Create an administrator account:
+When the backend starts with no existing administrator account, it seeds an admin account using `ADMIN_NAME`, `ADMIN_EMAIL`, and `ADMIN_PASSWORD` from `backend/.env`. The default email is `admin@example.com`; no default password is provided.
+
+You can also create additional administrator accounts:
 
 ```bash
 npm run create-admin -w backend -- \
   --name "Admin User" \
-  --email admin@example.com \
+  --email another-admin@example.com \
   --password "ChangeMe123!"
 ```
 
@@ -105,6 +106,7 @@ Open `http://localhost:5173`.
 | POST | `/api/auth/login` | Public | Log in |
 | POST | `/api/events` | Admin | Create an event |
 | GET | `/api/events` | Authenticated | List upcoming events |
+| GET | `/api/events/manage` | Admin | List all events (upcoming & past) |
 | GET | `/api/events/search` | Authenticated | Search and filter events |
 | PUT | `/api/events/:id` | Admin | Update an event |
 | DELETE | `/api/events/:id` | Admin | Delete an event |
@@ -148,20 +150,3 @@ The backend suite covers authentication, authorization, duplicate codes, search 
 ### Event discovery
 
 ![Seatly event discovery dashboard](frontend/docs/screenshots/events.png)
-
-## My AI Usage
-
-I used GitHub Copilot (Copilot SDK in VS Code) throughout this assessment.
-
-- I used it to translate the supplied requirements into a TypeScript/Express and React architecture.
-- I asked it to produce an initial failing integration suite before implementing backend behavior.
-- I used it to implement SQLite schema design, JWT authentication, transaction-safe booking/cancellation logic, validation, and API error handling.
-- I used it to generate the React components, Tailwind styling, responsive layouts, authentication state, and admin workflows.
-- I used it to diagnose build, lint, test-coverage, SQLite, React hook, and dependency-version issues.
-- I used it to generate test fixtures, interaction tests, API tests, setup documentation, and screenshots.
-
-AI significantly accelerated boilerplate and validation work while I remained responsible for requirements interpretation, architecture decisions, test expectations, security boundaries, and final verification. I reviewed generated code, ran the full test/build/lint pipelines, and corrected defects surfaced by those checks.
-
-## AI Conversation History
-
-The complete visible conversation used for this assessment is preserved in [`prompts/copilot-sdk-session.md`](prompts/copilot-sdk-session.md).

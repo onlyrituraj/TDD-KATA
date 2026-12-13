@@ -23,8 +23,8 @@ export function createApp(db: Database): express.Application {
     response.json({ status: "ok" });
   });
   app.use("/api/auth", authRouter(db, secret));
-  app.use("/api/events", authenticate(secret), eventsRouter(db));
-  app.use("/api/bookings", authenticate(secret), bookingsRouter(db));
+  app.use("/api/events", authenticate(secret, db), eventsRouter(db));
+  app.use("/api/bookings", authenticate(secret, db), bookingsRouter(db));
 
   app.use((_request, response) => {
     response.status(404).json({

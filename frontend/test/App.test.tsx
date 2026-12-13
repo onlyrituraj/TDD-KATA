@@ -206,4 +206,40 @@ describe("Seatly SPA", () => {
     await userEvent.click(screen.getByRole("button", { name: "Delete Updated Event" }));
     await waitFor(() => expect(screen.queryByText("Updated Event")).not.toBeInTheDocument());
   });
+
+  it("redirects logged-out /admin visitors back to /admin after admin login and resets edit forms", async () => {
+    const adminSession = {
+      ...session,
+      user: { ...session.user, role: "admin" },
+    };
+    const first = { ...event, id: 1, code: "EVT-001", name: "Alpha Event" };
+    const second = { ...event, id: 2, code: "EVT-002", name: "Beta Event" };
+    vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      if (method === "POST" && url.endsWith("/auth/login")) {
+        return Promise.resolve(jsonResponse(adminSession));
+      }
+      if (url.endsWith("/events/manage")) {
+        return Promise.resolve(jsonResponse([first, second]));
+      }
+      return Promise.resolve(jsonResponse([first, second]));
+    });
+
+    renderApp("/admin");
+    expect(await screen.findByRole("heading", { name: /sign in to continue/i })).toBeInTheDocument();
+
+    await userEvent.type(screen.getByLabelText(/email address/i), "admin@example.com");
+    await userEvent.type(screen.getByLabelText(/password/i), "Admin123!");
+    await userEvent.click(screen.getByRole("button", { name: /sign in/i }));
+
+    expect(await screen.findByRole("heading", { name: /manage events/i })).toBeInTheDocument();
+    expect(await screen.findByText("Alpha Event")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Edit Alpha Event" }));
+    expect(screen.getAllByLabelText(/event name/i).at(-1)).toHaveValue("Alpha Event");
+
+    await userEvent.click(screen.getByRole("button", { name: "Edit Beta Event" }));
+    expect(screen.getAllByLabelText(/event name/i).at(-1)).toHaveValue("Beta Event");
+  });
 });

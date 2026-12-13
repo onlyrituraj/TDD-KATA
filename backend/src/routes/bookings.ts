@@ -48,7 +48,13 @@ export function bookingsRouter(db: Database): Router {
   });
 
   router.post("/:id/cancel", (request, response) => {
-    const id = Number(request.params.id);
+    const rawId = Array.isArray(request.params.id)
+      ? request.params.id[0]
+      : request.params.id;
+    const id = Number(rawId);
+    if (!Number.isInteger(id) || id < 1) {
+      throw new ApiError(400, "INVALID_BOOKING_ID", "Booking ID is invalid");
+    }
     const booking = db
       .prepare(
         `SELECT b.*, e.starts_at

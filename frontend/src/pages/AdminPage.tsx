@@ -82,13 +82,16 @@ export function AdminPage() {
   const { session } = useAuth();
   const [events, setEvents] = useState<EventItem[]>([]);
   const [editing, setEditing] = useState<EventItem | null>(null);
+  const [createKey, setCreateKey] = useState(0);
+  const [now, setNow] = useState(() => Date.now());
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
   const load = useCallback(async () => {
     if (!session) return;
     try {
-      setEvents(await api.events(session.token));
+      setEvents(await api.manageEvents(session.token));
+      setNow(Date.now());
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Unable to load events.");
     }
@@ -100,17 +103,23 @@ export function AdminPage() {
   }, [load]);
 
   function payload(values: EventFormValues) {
+    const parsed = new Date(values.startsAt);
+    if (!values.startsAt || Number.isNaN(parsed.getTime())) {
+      throw new Error("Please enter a valid date and time.");
+    }
     return {
       ...values,
-      startsAt: new Date(values.startsAt).toISOString(),
+      startsAt: parsed.toISOString(),
     };
   }
 
   async function create(values: EventFormValues) {
     if (!session) return;
     setError("");
+    setNotice("");
     try {
       await api.createEvent(session.token, payload(values));
+      setCreateKey((key) => key + 1);
       setNotice("Event created.");
       await load();
     } catch (caught) {
@@ -121,6 +130,7 @@ export function AdminPage() {
   async function update(values: EventFormValues) {
     if (!session || !editing) return;
     setError("");
+    setNotice("");
     try {
       await api.updateEvent(session.token, editing.id, payload(values));
       setEditing(null);
@@ -133,8 +143,11 @@ export function AdminPage() {
 
   async function remove(id: number) {
     if (!session || !window.confirm("Delete this event? Its bookings will also be removed.")) return;
+    setError("");
+    setNotice("");
     try {
       await api.deleteEvent(session.token, id);
+      if (editing?.id === id) setEditing(null);
       setNotice("Event deleted.");
       await load();
     } catch (caught) {
@@ -147,6 +160,8 @@ export function AdminPage() {
     const value = window.prompt("How many seats should be added?");
     const seats = Number(value);
     if (!value || !Number.isInteger(seats) || seats < 1) return;
+    setError("");
+    setNotice("");
     try {
       await api.addSeats(session.token, id, seats);
       setNotice(`${seats} seats added.`);
@@ -165,33 +180,39 @@ export function AdminPage() {
 
       <section className="mt-8 rounded-[2rem] bg-white p-6 shadow-sm sm:p-8">
         <h2 className="font-display text-xl font-extrabold">Create a new event</h2>
-        <div className="mt-6"><EventForm initial={emptyForm} onSubmit={create} submitLabel="Create event" /></div>
+        <div className="mt-6"><EventForm key={createKey} initial={emptyForm} onSubmit={create} submitLabel="Create event" /></div>
       </section>
 
       {editing && (
         <section className="mt-8 rounded-[2rem] bg-white p-6 shadow-sm sm:p-8">
           <div className="flex items-center justify-between"><h2 className="font-display text-xl font-extrabold">Edit {editing.name}</h2><button type="button" onClick={() => setEditing(null)} className="text-slate-400">×</button></div>
-          <div className="mt-6"><EventForm initial={formValues(editing)} onSubmit={update} submitLabel="Save changes" /></div>
+          <div className="mt-6"><EventForm key={editing.id} initial={formValues(editing)} onSubmit={update} submitLabel="Save changes" /></div>
         </section>
       )}
 
       <section className="mt-10">
         <h2 className="font-display text-2xl font-extrabold">All events</h2>
         <div className="mt-5 space-y-3">
-          {events.map((event) => (
-            <article key={event.id} className="flex flex-col gap-4 rounded-2xl bg-white p-5 shadow-sm sm:flex-row sm:items-center sm:justify-between">
-              <div>
-                <p className="text-xs font-bold text-coral">{event.code} · {event.category}</p>
-                <h3 className="mt-1 font-bold">{event.name}</h3>
-                <p className="mt-1 text-sm text-slate-500">{formatDate(event.startsAt)} · {event.venue} · {formatMoney(event.ticketPrice)} · {event.seatsAvailable} seats</p>
-              </div>
-              <div className="flex gap-2">
-                <button type="button" onClick={() => void addSeats(event.id)} className="rounded-full border px-3 py-2 text-xs font-bold hover:border-coral">+ Seats</button>
-                <button type="button" onClick={() => setEditing(event)} aria-label={`Edit ${event.name}`} className="grid h-9 w-9 place-items-center rounded-full border hover:border-coral"><Pencil size={15} /></button>
-                <button type="button" onClick={() => void remove(event.id)} aria-label={`Delete ${event.name}`} className="grid h-9 w-9 place-items-center rounded-full border text-red-500 hover:border-red-300"><Trash2 size={15} /></button>
-              </div>
-            </article>
-          ))}
+          {events.map((event) => {
+            const isPast = new Date(event.startsAt).getTime() <= now;
+            return (
+              <article key={event.id} className="flex flex-col gap-4 rounded-2xl bg-white p-5 shadow-sm sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <p className="text-xs font-bold text-coral">
+                    {event.code} · {event.category}
+                    {isPast && <span className="ml-2 rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-600">Past</span>}
+                  </p>
+                  <h3 className="mt-1 font-bold">{event.name}</h3>
+                  <p className="mt-1 text-sm text-slate-500">{formatDate(event.startsAt)} · {event.venue} · {formatMoney(event.ticketPrice)} · {event.seatsAvailable} seats</p>
+                </div>
+                <div className="flex gap-2">
+                  <button type="button" onClick={() => void addSeats(event.id)} className="rounded-full border px-3 py-2 text-xs font-bold hover:border-coral">+ Seats</button>
+                  <button type="button" onClick={() => setEditing(event)} aria-label={`Edit ${event.name}`} className="grid h-9 w-9 place-items-center rounded-full border hover:border-coral"><Pencil size={15} /></button>
+                  <button type="button" onClick={() => void remove(event.id)} aria-label={`Delete ${event.name}`} className="grid h-9 w-9 place-items-center rounded-full border text-red-500 hover:border-red-300"><Trash2 size={15} /></button>
+                </div>
+              </article>
+            );
+          })}
         </div>
       </section>
     </div>

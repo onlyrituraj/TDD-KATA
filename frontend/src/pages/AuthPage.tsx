@@ -12,7 +12,11 @@ export function AuthPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
-  if (session) return <Navigate to="/" replace />;
+  const from = (location.state as { from?: string } | null)?.from;
+  const redirectTarget =
+    from && (from !== "/admin" || session?.user.role === "admin") ? from : "/";
+
+  if (session) return <Navigate to={redirectTarget} replace />;
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -31,7 +35,9 @@ export function AuthPage() {
             password: String(form.get("password")),
           });
       login(next);
-      navigate("/");
+      const target =
+        from && (from !== "/admin" || next.user.role === "admin") ? from : "/";
+      navigate(target, { replace: true });
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Authentication failed.");
     } finally {

@@ -26,6 +26,7 @@ describe("API client", () => {
     await api.register({ name: "Ada", email: "ada@example.com", password: "Secure123!" });
     await api.login({ email: "ada@example.com", password: "Secure123!" });
     await api.events("token");
+    await api.manageEvents("token");
     await api.search("token", new URLSearchParams({ name: "test" }));
     await api.createEvent("token", eventInput);
     await api.updateEvent("token", 1, { name: "Updated" });
@@ -35,7 +36,7 @@ describe("API client", () => {
     await api.cancel("token", 1);
     await api.deleteEvent("token", 1);
 
-    expect(fetchMock).toHaveBeenCalledTimes(11);
+    expect(fetchMock).toHaveBeenCalledTimes(12);
   });
 
   it("throws a clear API error for failed responses", async () => {

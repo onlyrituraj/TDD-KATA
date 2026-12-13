@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import request from "supertest";
 import { createApp } from "../src/app.js";
-import { createDatabase } from "../src/database.js";
+import { createDatabase, ensureDefaultAdmin } from "../src/database.js";
 import { createToken, hashPassword } from "../src/auth.js";
 import type Database from "better-sqlite3";
 import type { Application } from "express";
@@ -306,6 +306,74 @@ describe("Event Ticket Booking API", () => {
       .set("Authorization", `Bearer ${admin.token}`)
       .send({ name: "Invalid" });
     expect(invalid.status).toBe(400);
+
+    const invalidDelete = await request(app)
+      .delete("/api/events/not-a-number")
+      .set("Authorization", `Bearer ${admin.token}`);
+    expect(invalidDelete.status).toBe(400);
+
+    const invalidSeats = await request(app)
+      .post("/api/events/not-a-number/add-seats")
+      .set("Authorization", `Bearer ${admin.token}`)
+      .send({ seats: 5 });
+    expect(invalidSeats.status).toBe(400);
+  });
+
+  it("seeds default admin credentials idempotently and exposes all events on /manage", async () => {
+    expect(() => ensureDefaultAdmin(db, { password: "" })).toThrow(
+      "ADMIN_PASSWORD must be configured",
+    );
+    expect(
+      ensureDefaultAdmin(db, { password: "FirstSetupSecret123" }),
+    ).toBe(true);
+    expect(
+      ensureDefaultAdmin(db, { password: "FirstSetupSecret123" }),
+    ).toBe(false);
+
+    const adminLogin = await request(app).post("/api/auth/login").send({
+      email: "admin@example.com",
+      password: "FirstSetupSecret123",
+    });
+    expect(adminLogin.status).toBe(200);
+    expect(adminLogin.body.data.user.role).toBe("admin");
+    const adminToken = adminLogin.body.data.token as string;
+
+    const user = await register(app, db);
+    const forbiddenManage = await request(app)
+      .get("/api/events/manage")
+      .set("Authorization", `Bearer ${user.token}`);
+    expect(forbiddenManage.status).toBe(403);
+
+    await request(app)
+      .post("/api/events")
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send(event({ code: "PAST-1", startsAt: new Date(Date.now() - 60_000).toISOString() }));
+    await request(app)
+      .post("/api/events")
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send(event({ code: "FUT-1" }));
+
+    const publicList = await request(app)
+      .get("/api/events")
+      .set("Authorization", `Bearer ${user.token}`);
+    expect(publicList.body.data).toHaveLength(1);
+
+    const manageList = await request(app)
+      .get("/api/events/manage")
+      .set("Authorization", `Bearer ${adminToken}`);
+    expect(manageList.status).toBe(200);
+    expect(manageList.body.data).toHaveLength(2);
+  });
+
+  it("rejects tokens belonging to deleted users", async () => {
+    const staleToken = createToken(
+      { id: 9999, role: "admin" },
+      "development-only-secret-change-me",
+    );
+    const response = await request(app)
+      .get("/api/events/manage")
+      .set("Authorization", `Bearer ${staleToken}`);
+    expect(response.status).toBe(401);
   });
 
   it("returns the current user's bookings", async () => {

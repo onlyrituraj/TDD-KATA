@@ -1,4 +1,4 @@
-import { Navigate, Route, Routes } from "react-router-dom";
+import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { Layout } from "./components/Layout";
 import { useAuth } from "./context/useAuth";
 import { AdminPage } from "./pages/AdminPage";
@@ -8,7 +8,10 @@ import { EventsPage } from "./pages/EventsPage";
 
 function ProtectedRoutes() {
   const { session } = useAuth();
-  if (!session) return <Navigate to="/login" replace />;
+  const location = useLocation();
+  if (!session) {
+    return <Navigate to="/login" state={{ from: location.pathname }} replace />;
+  }
   return <Layout />;
 }
 

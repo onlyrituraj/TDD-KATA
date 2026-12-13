@@ -67,6 +67,9 @@ export const api = {
   events(token: string): Promise<EventItem[]> {
     return request("/events", {}, token);
   },
+  manageEvents(token: string): Promise<EventItem[]> {
+    return request("/events/manage", {}, token);
+  },
   search(token: string, params: URLSearchParams): Promise<EventItem[]> {
     return request(`/events/search?${params.toString()}`, {}, token);
   },
