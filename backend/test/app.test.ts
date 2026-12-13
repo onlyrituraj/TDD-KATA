@@ -2,7 +2,9 @@ import { beforeEach, describe, expect, it } from "vitest";
 import request from "supertest";
 import { createApp } from "../src/app.js";
 import { createDatabase } from "../src/database.js";
+import { createToken, hashPassword } from "../src/auth.js";
 import type Database from "better-sqlite3";
+import type { Application } from "express";
 
 const future = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
 
@@ -20,22 +22,33 @@ function event(overrides: Record<string, unknown> = {}) {
 }
 
 async function register(
-  app: Express.Application,
+  app: Application,
+  db: Database.Database,
   role: "user" | "admin" = "user",
 ) {
   const email = `${role}-${Math.random()}@example.com`;
+  if (role === "admin") {
+    const result = db
+      .prepare(
+        "INSERT INTO users (name, email, password_hash, role) VALUES (?, ?, ?, 'admin')",
+      )
+      .run("Admin", email, hashPassword("Secure123!"));
+    return {
+      email,
+      token: createToken({ id: Number(result.lastInsertRowid), role }, "development-only-secret-change-me"),
+    };
+  }
   const response = await request(app).post("/api/auth/register").send({
-    name: role === "admin" ? "Admin" : "User",
+    name: "User",
     email,
     password: "Secure123!",
-    role,
   });
   return { email, token: response.body.data.token as string };
 }
 
 describe("Event Ticket Booking API", () => {
   let db: Database.Database;
-  let app: Express.Application;
+  let app: Application;
 
   beforeEach(() => {
     db = createDatabase(":memory:");
@@ -73,14 +86,27 @@ describe("Event Ticket Booking API", () => {
     expect(response.status).toBe(409);
   });
 
+  it("rejects invalid credentials and malformed tokens", async () => {
+    const login = await request(app).post("/api/auth/login").send({
+      email: "missing@example.com",
+      password: "Secure123!",
+    });
+    expect(login.status).toBe(401);
+
+    const events = await request(app)
+      .get("/api/events")
+      .set("Authorization", "Bearer invalid-token");
+    expect(events.status).toBe(401);
+  });
+
   it("requires authentication for event routes", async () => {
     const response = await request(app).get("/api/events");
     expect(response.status).toBe(401);
   });
 
   it("allows only admins to create events and rejects duplicate codes", async () => {
-    const user = await register(app);
-    const admin = await register(app, "admin");
+    const user = await register(app, db);
+    const admin = await register(app, db, "admin");
 
     const forbidden = await request(app)
       .post("/api/events")
@@ -102,7 +128,7 @@ describe("Event Ticket Booking API", () => {
   });
 
   it("searches events by supported filters", async () => {
-    const admin = await register(app, "admin");
+    const admin = await register(app, db, "admin");
     await request(app)
       .post("/api/events")
       .set("Authorization", `Bearer ${admin.token}`)
@@ -136,8 +162,8 @@ describe("Event Ticket Booking API", () => {
   });
 
   it("books tickets atomically and stores the booking price", async () => {
-    const admin = await register(app, "admin");
-    const user = await register(app);
+    const admin = await register(app, db, "admin");
+    const user = await register(app, db);
     const created = await request(app)
       .post("/api/events")
       .set("Authorization", `Bearer ${admin.token}`)
@@ -158,8 +184,8 @@ describe("Event Ticket Booking API", () => {
   });
 
   it("rejects invalid ticket counts without changing seats", async () => {
-    const admin = await register(app, "admin");
-    const user = await register(app);
+    const admin = await register(app, db, "admin");
+    const user = await register(app, db);
     const created = await request(app)
       .post("/api/events")
       .set("Authorization", `Bearer ${admin.token}`)
@@ -179,9 +205,9 @@ describe("Event Ticket Booking API", () => {
   });
 
   it("allows a booking owner to cancel and restores seats", async () => {
-    const admin = await register(app, "admin");
-    const owner = await register(app);
-    const other = await register(app);
+    const admin = await register(app, db, "admin");
+    const owner = await register(app, db);
+    const other = await register(app, db);
     const created = await request(app)
       .post("/api/events")
       .set("Authorization", `Bearer ${admin.token}`)
@@ -216,8 +242,8 @@ describe("Event Ticket Booking API", () => {
   });
 
   it("blocks bookings for past events", async () => {
-    const admin = await register(app, "admin");
-    const user = await register(app);
+    const admin = await register(app, db, "admin");
+    const user = await register(app, db);
     const created = await request(app)
       .post("/api/events")
       .set("Authorization", `Bearer ${admin.token}`)
@@ -232,7 +258,7 @@ describe("Event Ticket Booking API", () => {
   });
 
   it("allows admins to update, add seats, and delete events", async () => {
-    const admin = await register(app, "admin");
+    const admin = await register(app, db, "admin");
     const created = await request(app)
       .post("/api/events")
       .set("Authorization", `Bearer ${admin.token}`)
@@ -256,5 +282,55 @@ describe("Event Ticket Booking API", () => {
       .delete(`/api/events/${eventId}`)
       .set("Authorization", `Bearer ${admin.token}`);
     expect(deleted.status).toBe(204);
+  });
+
+  it("rejects duplicate codes during updates and invalid event IDs", async () => {
+    const admin = await register(app, db, "admin");
+    const first = await request(app)
+      .post("/api/events")
+      .set("Authorization", `Bearer ${admin.token}`)
+      .send(event());
+    const second = await request(app)
+      .post("/api/events")
+      .set("Authorization", `Bearer ${admin.token}`)
+      .send(event({ code: "EVT-002" }));
+
+    const duplicate = await request(app)
+      .put(`/api/events/${second.body.data.id}`)
+      .set("Authorization", `Bearer ${admin.token}`)
+      .send({ code: first.body.data.code });
+    expect(duplicate.status).toBe(409);
+
+    const invalid = await request(app)
+      .put("/api/events/not-a-number")
+      .set("Authorization", `Bearer ${admin.token}`)
+      .send({ name: "Invalid" });
+    expect(invalid.status).toBe(400);
+  });
+
+  it("returns the current user's bookings", async () => {
+    const admin = await register(app, db, "admin");
+    const user = await register(app, db);
+    const created = await request(app)
+      .post("/api/events")
+      .set("Authorization", `Bearer ${admin.token}`)
+      .send(event());
+    await request(app)
+      .post(`/api/events/${created.body.data.id}/book`)
+      .set("Authorization", `Bearer ${user.token}`)
+      .send({ tickets: 4 });
+
+    const response = await request(app)
+      .get("/api/bookings/me")
+      .set("Authorization", `Bearer ${user.token}`);
+    expect(response.status).toBe(200);
+    expect(response.body.data).toHaveLength(1);
+    expect(response.body.data[0].tickets).toBe(4);
+  });
+
+  it("returns a clear 404 for unknown routes", async () => {
+    const response = await request(app).get("/api/missing");
+    expect(response.status).toBe(404);
+    expect(response.body.error.code).toBe("NOT_FOUND");
   });
 });
